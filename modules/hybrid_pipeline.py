@@ -31,7 +31,8 @@ from modules.fuzzy_logic import (
 
 from modules.genetic_algorithm import (
     GeneticWaterAllocator,
-    GAConfig
+    GAConfig,
+    OptimizationResult
 )
 
 
@@ -60,6 +61,7 @@ class HybridPipelineResult:
     remaining_water_l: float
     water_shortage_l: float
     demand_coverage_pct: float
+    ga_optimization: OptimizationResult | None = None
 
 
 class HybridIrrigationPipeline:
@@ -187,10 +189,12 @@ class HybridIrrigationPipeline:
         )
 
         # Stage 3: Genetic Algorithm optimisation.
-        allocations = self.genetic_allocator.allocate(
-            decisions,
-            available_water_l
+        ga_optimization = self.genetic_allocator.optimize_with_details(
+        decisions,
+        available_water_l
         )
+
+        allocations = list(ga_optimization.allocations)
 
         self._validate_outputs(
             allocations,
@@ -263,5 +267,6 @@ class HybridIrrigationPipeline:
             total_allocated_water_l=total_allocated,
             remaining_water_l=remaining_water,
             water_shortage_l=shortage,
+            ga_optimization=ga_optimization,
             demand_coverage_pct=coverage
         )

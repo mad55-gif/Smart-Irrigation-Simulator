@@ -11,6 +11,10 @@ irrigation strategies.
 
 from dataclasses import dataclass, replace
 from math import isfinite, fsum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from modules.genetic_algorithm import OptimizationResult
 
 from config.settings import (
     DEFAULT_SIMULATION_DAYS,
@@ -51,6 +55,9 @@ class DailyPlotResult:
     priority_score: float = 0.0
     priority_level: str = "N/A"
     irrigation_strategy: str = "conventional"
+    unmet_evapotranspiration_mm: float = 0.0
+    irrigation_loss_mm: float = 0.0
+    rainfall_loss_mm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -70,6 +77,7 @@ class DailySimulationResult:
     irrigation_strategy: str = "conventional"
     total_predicted_water_l: float = 0.0
     total_recommended_water_l: float = 0.0
+    ga_optimization: "OptimizationResult | None" = None
 
 
 class MultiDaySimulator:
@@ -224,6 +232,7 @@ class MultiDaySimulator:
 
         predictions = {}
         decisions = {}
+        ga_optimization = None
 
         if self.irrigation_strategy == "hybrid":
 
@@ -233,6 +242,7 @@ class MultiDaySimulator:
                 daily_plots,
                 available_water
             )
+            ga_optimization = hybrid_result.ga_optimization
 
             predictions = {
                 item.plot_id: item.predicted_water_l
@@ -375,6 +385,18 @@ class MultiDaySimulator:
                     else "N/A"
                 ),
 
+                unmet_evapotranspiration_mm=(
+                    balance.unmet_evapotranspiration_mm
+                ),
+
+                irrigation_loss_mm=(
+                    balance.irrigation_loss_mm
+                ),
+
+                rainfall_loss_mm=(
+                    balance.rainfall_loss_mm
+                ),
+
                 irrigation_strategy=self.irrigation_strategy
             )
 
@@ -420,6 +442,8 @@ class MultiDaySimulator:
             required_water_l=total_required,
 
             allocated_water_l=total_allocated,
+
+            ga_optimization=ga_optimization,
 
             water_shortage_l=max(
                 0.0,
