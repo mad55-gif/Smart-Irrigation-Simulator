@@ -1,0 +1,11 @@
+{
+    "MAE_mm": 0.17625239491462708,
+    "RMSE_mm": 0.3242322505300234,
+    "R2": 0.9565051794052124,
+    "training_records": 10228,
+    "validation_records": 2192,
+    "testing_records": 2192,
+    "unique_training_dates": 2557,
+    "unique_validation_dates": 548,
+    "unique_testing_dates": 548
+}
