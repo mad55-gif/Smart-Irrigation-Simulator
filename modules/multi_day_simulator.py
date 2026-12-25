@@ -1,14 +1,15 @@
 """
 Multi-day Simulation Engine.
 
-Coordinates farming scenarios, water allocation
-and daily soil water balance.
+Coordinates farming scenarios, irrigation strategies,
+water allocation and daily soil water balance.
 
-Uses temporary proportional irrigation allocation
-until the AI modules are integrated.
+Supports conventional proportional irrigation and
+hybrid Neural Network, Fuzzy Logic and Genetic Algorithm
+irrigation strategies.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite, fsum
 
 from config.settings import (
@@ -45,6 +46,11 @@ class DailyPlotResult:
 
     evapotranspiration_mm: float
     drainage_mm: float
+    predicted_water_l: float = 0.0
+    recommended_water_l: float = 0.0
+    priority_score: float = 0.0
+    priority_level: str = "N/A"
+    irrigation_strategy: str = "conventional"
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,9 @@ class DailySimulationResult:
     average_soil_moisture_pct: float
 
     plot_results: tuple
+    irrigation_strategy: str = "conventional"
+    total_predicted_water_l: float = 0.0
+    total_recommended_water_l: float = 0.0
 
 
 class MultiDaySimulator:
@@ -70,7 +79,9 @@ class MultiDaySimulator:
         scenario_manager,
         simulation_days=DEFAULT_SIMULATION_DAYS,
         water_supply_mode=DEFAULT_WATER_SUPPLY_MODE,
-        irrigation_depth_mm=DEFAULT_SAMPLE_IRRIGATION_DEPTH_MM
+        irrigation_depth_mm=DEFAULT_SAMPLE_IRRIGATION_DEPTH_MM,
+        irrigation_strategy="conventional",
+        hybrid_pipeline=None
     ):
 
         if (
@@ -106,6 +117,28 @@ class MultiDaySimulator:
         self.simulation_days = simulation_days
         self.water_supply_mode = water_supply_mode
         self.irrigation_depth_mm = irrigation_depth_mm
+        if irrigation_strategy not in (
+            "conventional",
+            "hybrid"
+        ):
+            raise ValueError(
+                "Unsupported irrigation strategy."
+            )
+
+        self.irrigation_strategy = irrigation_strategy
+        self.hybrid_pipeline = hybrid_pipeline
+
+        if (
+            self.irrigation_strategy == "hybrid"
+            and self.hybrid_pipeline is None
+        ):
+            from modules.hybrid_pipeline import (
+                HybridIrrigationPipeline
+            )
+
+            self.hybrid_pipeline = (
+                HybridIrrigationPipeline()
+            )
 
         self.water_balance = SoilWaterBalance()
 
@@ -175,53 +208,107 @@ class MultiDaySimulator:
                 self.simulator.remaining_water_l
             )
 
-        # Temporary fixed-depth demand.
-        requirements = {
-            plot.plot_id: (
-                plot.plot_area_m2
-                * self.irrigation_depth_mm
+        # Prepare daily environmental inputs without
+        # modifying the original crop plots.
+        daily_plots = [
+            replace(
+                plot,
+                rainfall_mm=(
+                    plot.rainfall_mm
+                    if rainfall_mm is None
+                    else rainfall_mm
+                )
             )
             for plot in plots
-        }
+        ]
+
+        predictions = {}
+        decisions = {}
+
+        if self.irrigation_strategy == "hybrid":
+
+            # Execute Neural Network, Fuzzy Logic
+            # and Genetic Algorithm.
+            hybrid_result = self.hybrid_pipeline.run(
+                daily_plots,
+                available_water
+            )
+
+            predictions = {
+                item.plot_id: item.predicted_water_l
+                for item in hybrid_result.predictions
+            }
+
+            decisions = {
+                item.plot_id: item
+                for item in hybrid_result.decisions
+            }
+
+            requirements = {
+                item.plot_id: item.recommended_water_l
+                for item in hybrid_result.decisions
+            }
+
+            planned_allocations = {
+                item.plot_id: item.allocated_water_l
+                for item in hybrid_result.allocations
+            }
+
+        else:
+
+            # Original conventional fixed-depth demand.
+            requirements = {
+                plot.plot_id: (
+                    plot.plot_area_m2
+                    * self.irrigation_depth_mm
+                )
+                for plot in daily_plots
+            }
+
+            conventional_demand = fsum(
+                requirements.values()
+            )
+
+            allocation_ratio = (
+                min(
+                    1.0,
+                    available_water / conventional_demand
+                )
+                if conventional_demand > 0
+                else 0.0
+            )
+
+            planned_allocations = {
+                plot_id: required * allocation_ratio
+                for plot_id, required
+                in requirements.items()
+            }
 
         total_required = fsum(
             requirements.values()
         )
-
-        if total_required > 0:
-
-            allocation_ratio = min(
-                1.0,
-                available_water / total_required
-            )
-
-        else:
-
-            allocation_ratio = 0.0
 
         pending_results = []
 
         remaining_budget = available_water
 
         # Calculate all results before updating state.
-        for plot in plots:
+        for plot in daily_plots:
 
             required_water = requirements[
                 plot.plot_id
             ]
 
             allocated_water = min(
-                required_water * allocation_ratio,
-                remaining_budget
+                planned_allocations[plot.plot_id],
+                max(0.0, remaining_budget)
             )
 
             remaining_budget -= allocated_water
 
-            daily_rainfall = (
-                plot.rainfall_mm
-                if rainfall_mm is None
-                else rainfall_mm
-            )
+            daily_rainfall = plot.rainfall_mm
+
+            decision = decisions.get(plot.plot_id)
 
             balance = self.water_balance.calculate(
                 soil_moisture_pct=plot.soil_moisture_pct,
@@ -267,7 +354,28 @@ class MultiDaySimulator:
                     balance.evapotranspiration_mm
                 ),
 
-                drainage_mm=balance.drainage_mm
+                drainage_mm=balance.drainage_mm,
+
+                predicted_water_l=predictions.get(
+                    plot.plot_id,
+                    0.0
+                ),
+
+                recommended_water_l=required_water,
+
+                priority_score=(
+                    decision.priority_score
+                    if decision is not None
+                    else 0.0
+                ),
+
+                priority_level=(
+                    decision.priority_level
+                    if decision is not None
+                    else "N/A"
+                ),
+
+                irrigation_strategy=self.irrigation_strategy
             )
 
             pending_results.append(result)
@@ -324,7 +432,17 @@ class MultiDaySimulator:
 
             average_soil_moisture_pct=average_moisture,
 
-            plot_results=tuple(pending_results)
+            plot_results=tuple(pending_results),
+
+            irrigation_strategy=(
+                self.irrigation_strategy
+            ),
+
+            total_predicted_water_l=fsum(
+                predictions.values()
+            ),
+
+            total_recommended_water_l=total_required
         )
 
         self.history.append(daily_result)
@@ -421,6 +539,19 @@ class MultiDaySimulator:
 
         return {
             "scenario_name": self.manager.scenario_name,
+            "irrigation_strategy": (
+                self.irrigation_strategy
+            ),
+
+            "total_predicted_water_l": fsum(
+                result.total_predicted_water_l
+                for result in self.history
+            ),
+
+            "total_recommended_water_l": fsum(
+                result.total_recommended_water_l
+                for result in self.history
+            ),
 
             "simulation_days": self.simulation_days,
 
