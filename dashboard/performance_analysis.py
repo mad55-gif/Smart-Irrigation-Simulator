@@ -1,142 +1,83 @@
-
-import streamlit as st
+"""Compare live simulations without rerunning the AI pipeline."""
 import pandas as pd
+import streamlit as st
+
+from dashboard.result_tables import available_runs, daily_rows, summary_rows, plot_rows
 
 
 def render_performance_analysis():
-
     st.title("Performance Analysis")
-    st.caption("Analysis of Irrigation Simulation Results")
-    st.divider()
-
+    st.caption("Latest successful irrigation simulation")
     results = st.session_state.get("simulation_results")
-
-    if not results:
-        st.info(
-            "No simulation results available yet. "
-            "Go to Simulation Setup and run a simulation first."
-        )
+    runs = available_runs(results)
+    if not runs:
+        st.info("Run a simulation under Simulation Setup first.")
         return
 
-    history = results["history"]
-    summary = results["summary"]
+    summaries = pd.DataFrame(summary_rows(runs))
+    daily = pd.DataFrame(daily_rows(runs))
+    comparison = results.get("comparison")
+    s = results["summary"]
+    st.caption(f"{s['scenario_name']} · {s['completed_days']} days · {s['water_supply_mode']} supply mode")
+    if comparison is not None:
+        st.subheader("Strategy Comparison")
+        a, b, c = st.columns(3)
+        a.metric("Conventional Water Used", f"{comparison['conventional_water_used_l']:,.2f} L")
+        b.metric("Hybrid Water Used", f"{comparison['hybrid_water_used_l']:,.2f} L")
+        pct = comparison["water_saving_pct"]
+        c.metric("Water Saved", f"{comparison['water_saved_l']:,.2f} L",
+                 delta=None if pct is None else f"{pct:+.2f}%")
+        a, b = st.columns(2)
+        a.metric("Conventional Final Soil Moisture", f"{comparison['conventional_final_moisture_pct']:.2f}%")
+        b.metric("Hybrid Final Soil Moisture", f"{comparison['hybrid_final_moisture_pct']:.2f}%",
+                 delta=f"{comparison['final_moisture_difference_pp']:+.2f} pp",
+                 delta_color="off")
+        if comparison["final_moisture_difference_pp"] < 0:
+            st.warning("Hybrid irrigation ended with lower average soil moisture. Review unmet evapotranspiration and drainage before interpreting the water reduction.")
+        else:
+            st.info("Review soil moisture, unmet evapotranspiration and drainage together with water usage.")
+    else:
+        st.info("Select Compare both strategies in Simulation Setup to run a paired comparison.")
 
-    # ==========================================
-    # WATER MANAGEMENT PERFORMANCE
-    # ==========================================
-
-    st.subheader("Water Management Performance")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Total Required Water",
-        f"{summary['total_required_water_l']:,.2f} L"
-    )
-
-    col2.metric(
-        "Total Allocated Water",
-        f"{summary['total_allocated_water_l']:,.2f} L"
-    )
-
-    col3.metric(
-        "Total Water Shortage",
-        f"{summary['total_water_shortage_l']:,.2f} L"
-    )
-
-    col4, col5 = st.columns(2)
-
-    col4.metric(
-        "Demand Coverage",
-        f"{summary['demand_coverage_pct']:.2f}%"
-    )
-
-    col5.metric(
-        "Remaining Water",
-        f"{summary['remaining_water_l']:,.2f} L"
-    )
+    st.subheader("Water Use by Strategy")
+    st.bar_chart(summaries.set_index("Strategy")[["Allocated water (L)", "Unused water across run (L)"]],
+                 stack=False, y_label="Water volume (L)")
+    st.subheader("Water Management Summary")
+    fields = ["Strategy", "Water supplied (L)", "Required water (L)", "Allocated water (L)",
+              "Water shortage (L)", "Demand coverage (%)", "Unused water across run (L)",
+              "Last-day remaining water (L)", "Final soil moisture (%)"]
+    st.dataframe(summaries[fields].round(4), use_container_width=True, hide_index=True)
+    st.caption("Daily supply is replenished each day. Last-day remaining water is not the cumulative unused supply. Coverage is relative to each strategy's own demand.")
 
     st.divider()
-
-    # ==========================================
-    # DAILY WATER COMPARISON
-    # ==========================================
-
-    st.subheader("Daily Water Usage")
-
-    water_data = []
-
-    for day_result in history:
-        water_data.append({
-            "Day": day_result.day,
-            "Required Water (L)": day_result.required_water_l,
-            "Allocated Water (L)": day_result.allocated_water_l,
-            "Water Shortage (L)": day_result.water_shortage_l
-        })
-
-    water_df = pd.DataFrame(water_data)
-
-    st.line_chart(
-        water_df.set_index("Day")
-    )
+    st.subheader("Daily Water Allocation")
+    st.line_chart(daily.pivot(index="Day", columns="Strategy", values="Allocated water (L)"),
+                  x_label="Day", y_label="Allocated water (L)")
+    st.subheader("Soil Moisture Over Time")
+    st.line_chart(daily.pivot(index="Day", columns="Strategy", values="Average soil moisture (%)"),
+                  x_label="Day", y_label="Average soil moisture (%)")
+    st.subheader("Cumulative Irrigation")
+    cumulative = daily.pivot(index="Day", columns="Strategy", values="Allocated water (L)").sort_index().cumsum()
+    st.line_chart(cumulative, x_label="Day", y_label="Cumulative water (L)")
 
     st.divider()
-
-    # ==========================================
-    # SOIL MOISTURE ANALYSIS
-    # ==========================================
-
-    st.subheader("Daily Soil Moisture")
-
-    moisture_data = []
-
-    for day_result in history:
-        moisture_data.append({
-            "Day": day_result.day,
-            "Average Soil Moisture (%)":
-                day_result.average_soil_moisture_pct
-        })
-
-    moisture_df = pd.DataFrame(moisture_data)
-
-    st.line_chart(
-        moisture_df.set_index("Day")
-    )
-
-    st.divider()
-
-    # ==========================================
-    # DAILY PERFORMANCE RECORDS
-    # ==========================================
+    st.subheader("Soil Water Balance")
+    fields = ["Strategy", "Effective irrigation (L)", "Effective rainfall (L)",
+              "Evapotranspiration (L)", "Unmet ET (L)", "Drainage (L)",
+              "Irrigation loss (L)", "Rainfall loss (L)"]
+    st.dataframe(summaries[fields].round(4), use_container_width=True, hide_index=True)
+    st.bar_chart(summaries.set_index("Strategy")[["Unmet ET (L)", "Drainage (L)"]],
+                 stack=False, y_label="Water volume (L)")
+    st.caption("Unmet ET estimates potential water stress in the simulation, rather than measured crop yield or plant health.")
 
     st.subheader("Daily Performance Records")
+    st.dataframe(daily.round(4), hide_index=True, use_container_width=True)
 
-    st.dataframe(
-        water_df,
-        use_container_width=True,
-        hide_index=True
-    )
-
-    # ==========================================
-    # CSV EXPORT
-    # ==========================================
-
-    st.divider()
-
-    st.subheader("Export Simulation Data")
-
-    csv_data = water_df.to_csv(index=False).encode("utf-8")
-
-    st.download_button(
-        label="Download Performance Report (CSV)",
-        data=csv_data,
-        file_name="irrigation_performance_report.csv",
-        mime="text/csv",
-        use_container_width=True
-    )
-
-    st.caption(
-        "Note: These results represent the current simulation output. "
-        "A conventional-versus-hybrid AI comparison requires separate "
-        "results from both approaches."
-    )
+    st.subheader("Export Results")
+    a, b, c = st.columns(3)
+    a.download_button("Download Summary CSV", summaries.to_csv(index=False).encode("utf-8"),
+                      "irrigation_summary.csv", "text/csv")
+    b.download_button("Download Daily CSV", daily.to_csv(index=False).encode("utf-8"),
+                      "irrigation_daily.csv", "text/csv")
+    c.download_button("Download Plot CSV", pd.DataFrame(plot_rows(runs)).to_csv(index=False).encode("utf-8"),
+                      "irrigation_plots.csv", "text/csv")
