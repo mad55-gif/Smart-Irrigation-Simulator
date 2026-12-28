@@ -136,6 +136,10 @@ def render_about():
         {
             "name": "Zulaikha",
             "role": "Dashboard Development & Integration"
+        },
+        {
+            "name": "Syed",
+            "role": "Hybrid AI"
         }
     ]
 
