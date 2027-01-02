@@ -4,7 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from dashboard.ai_result_tables import (
-    model_information, hybrid_run, prediction_rows,
+    model_information, hybrid_run, prediction_rows, fuzzy_plot_rows,
     ga_daily_rows, ga_convergence_rows, ga_plot_rows,
 )
 from modules.simulation_service import SimulationConfig, run_simulation
@@ -36,7 +36,24 @@ class DashboardAITests(unittest.TestCase):
     def test_empty_session(self):
         self.assertIsNone(hybrid_run(None))
         self.assertEqual(prediction_rows(None), [])
+        self.assertEqual(fuzzy_plot_rows(None), [])
         self.assertEqual(ga_daily_rows(None), [])
+
+    def test_fuzzy_plot_rows(self):
+        rows = fuzzy_plot_rows(hybrid_run(self.results))
+        self.assertEqual(len(rows), 8)
+        day_one = fuzzy_plot_rows(hybrid_run(self.results), 1)
+        self.assertEqual(len(day_one), 4)
+        self.assertTrue(all(r["Day"] == 1 for r in day_one))
+        for row in rows:
+            self.assertAlmostEqual(
+                row["NN demand (mm/day)"] * row["Area (m²)"],
+                row["NN predicted water (L)"],
+            )
+            self.assertAlmostEqual(
+                row["Water factor"] * row["NN predicted water (L)"],
+                row["Fuzzy recommended water (L)"],
+            )
 
     def test_prediction_conversion(self):
         rows = prediction_rows(hybrid_run(self.results))

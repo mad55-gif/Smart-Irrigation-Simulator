@@ -1,4 +1,4 @@
-"""Read-only Neural Network and GA telemetry projections for dashboard pages."""
+"""Read-only Neural Network, Fuzzy Logic and GA telemetry projections for dashboard pages."""
 import json
 from pathlib import Path
 
@@ -45,6 +45,36 @@ def prediction_rows(run):
             "Soil moisture before (%)": plot.soil_moisture_before_pct,
         }
         for day in run["history"] for plot in day.plot_results
+    ]
+
+
+def fuzzy_plot_rows(run, day_number=None):
+    if not run:
+        return []
+    return [
+        {
+            "Day": day.day,
+            "Plot ID": plot.plot_id,
+            "Crop": plot.crop_type,
+            "Area (m²)": plot.plot_area_m2,
+            "Soil moisture before (%)": plot.soil_moisture_before_pct,
+            "NN demand (mm/day)": (
+                plot.predicted_water_l / plot.plot_area_m2
+                if plot.plot_area_m2 > 0
+                else 0.0
+            ),
+            "NN predicted water (L)": plot.predicted_water_l,
+            "Priority score": plot.priority_score,
+            "Priority level": plot.priority_level,
+            "Water factor": (
+                plot.recommended_water_l / plot.predicted_water_l
+                if plot.predicted_water_l > 0
+                else 0.0
+            ),
+            "Fuzzy recommended water (L)": plot.recommended_water_l,
+        }
+        for day in run["history"] if day_number is None or day.day == day_number
+        for plot in day.plot_results
     ]
 
 

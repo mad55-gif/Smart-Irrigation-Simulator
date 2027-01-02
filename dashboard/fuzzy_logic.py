@@ -1,7 +1,8 @@
-﻿import streamlit as st
+import streamlit as st
 import pandas as pd
 import numpy as np
 
+from dashboard.ai_result_tables import fuzzy_plot_rows, hybrid_run
 from modules.fuzzy_logic import FuzzyIrrigationController
 from modules.contracts import CropPlot, WaterPrediction
 from config.fuzzy_config import (
@@ -31,9 +32,10 @@ def render_fuzzy_logic():
     )
 
     st.info(
-        "This page runs an independent fuzzy inference test. "
-        "Its decisions are not yet connected to the "
-        "multi-day irrigation simulation."
+        "The Fuzzy Logic module is integrated into the Hybrid AI pipeline "
+        "(Neural Network → Fuzzy Logic → Genetic Algorithm). This page shows "
+        "live Fuzzy Logic decisions from the latest Hybrid AI simulation "
+        "followed by an interactive sandbox for testing individual inputs."
     )
 
     # Initialise controller
@@ -44,10 +46,89 @@ def render_fuzzy_logic():
     controller = get_controller()
 
     # ==========================================
+    # LIVE HYBRID AI SIMULATION RESULTS
+    # ==========================================
+
+    st.subheader("Live Decisions from the Latest Hybrid Simulation")
+
+    run = hybrid_run(st.session_state.get("simulation_results"))
+    live_rows = fuzzy_plot_rows(run)
+
+    if not live_rows:
+        st.info(
+            "Run Hybrid AI or Compare both strategies in Simulation Setup "
+            "to display actual Fuzzy Logic decisions from the pipeline."
+        )
+    else:
+        live_df = pd.DataFrame(live_rows)
+        summary = run["summary"]
+
+        st.caption(
+            f"{summary['scenario_name']} · {summary['completed_days']} days "
+            "· saved simulation results (NN prediction → Fuzzy Logic decision)"
+        )
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric(
+            "Total NN prediction",
+            f"{live_df['NN predicted water (L)'].sum():,.2f} L",
+        )
+        m2.metric(
+            "Total fuzzy recommendation",
+            f"{live_df['Fuzzy recommended water (L)'].sum():,.2f} L",
+        )
+        m3.metric(
+            "Mean priority score",
+            f"{live_df['Priority score'].mean():.2f}/100",
+        )
+
+        st.markdown("**Daily Priority Score by Crop**")
+        daily_priority = live_df.pivot_table(
+            index="Day",
+            columns="Crop",
+            values="Priority score",
+            aggfunc="mean",
+        )
+        st.line_chart(
+            daily_priority,
+            x_label="Day",
+            y_label="Priority score (0–100)",
+        )
+
+        st.markdown("**Per-Plot Fuzzy Decisions**")
+        selected_day = st.selectbox(
+            "Simulation day",
+            sorted(live_df["Day"].unique()),
+            key="fuzzy_result_day",
+        )
+        selected_df = live_df[live_df["Day"] == selected_day]
+
+        st.bar_chart(
+            selected_df.set_index("Plot ID")[
+                ["NN predicted water (L)", "Fuzzy recommended water (L)"]
+            ],
+            stack=False,
+            y_label="Water volume (L)",
+        )
+        st.dataframe(
+            selected_df.round(4),
+            use_container_width=True,
+            hide_index=True,
+        )
+        st.download_button(
+            "Download All Fuzzy Decisions (CSV)",
+            live_df.to_csv(index=False).encode("utf-8"),
+            "fuzzy_logic_decisions.csv",
+            "text/csv",
+        )
+
+    st.divider()
+
+    # ==========================================
     # MODULE OVERVIEW
     # ==========================================
 
-    st.subheader("1. Fuzzy Logic Overview")
+    st.subheader("1. Fuzzy Logic Overview (Interactive Sandbox)")
 
     col1, col2, col3 = st.columns(3)
 
